@@ -325,12 +325,12 @@ export interface InstallmentPreviewRow {
 }
 
 /* ---------------------------------------------------------------------------
- * Importação em massa de lançamentos por CSV (limite: 50 por importação)
+ * Importação em massa de lançamentos por planilha XLSX (limite: 50 por importação)
  * ------------------------------------------------------------------------- */
 export const IMPORT_MAX_ROWS = 50;
 
-/** Cabeçalhos do modelo CSV (nesta ordem) — só `data`..`pago` são obrigatórias. */
-export const IMPORT_CSV_HEADERS = [
+/** Colunas do modelo XLSX (nesta ordem) — só `data`..`pago` são obrigatórias. */
+export const IMPORT_COLUMNS = [
   'data',
   'tipo',
   'descricao',
@@ -365,7 +365,11 @@ export const importRowSchema = z.object({
 });
 export type ImportRow = z.infer<typeof importRowSchema>;
 
-export const importPreviewBodySchema = z.object({ csv: z.string().min(1).max(200_000) });
+/**
+ * A planilha .xlsx vai em base64 dentro do JSON (50 linhas pesam poucos KB).
+ * O teto de ~700 mil caracteres cabe no `bodyLimit` de 1 MB do Fastify.
+ */
+export const importPreviewBodySchema = z.object({ xlsx: z.string().min(1).max(700_000) });
 export type ImportPreviewBody = z.infer<typeof importPreviewBodySchema>;
 
 export const importPreviewResponseSchema = z.object({

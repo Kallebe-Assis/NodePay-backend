@@ -15,7 +15,7 @@ import {
   updateTransactionBodySchema,
 } from '@nodepay/shared';
 import { TransactionsService } from './transactions.service.js';
-import { commitImport, importTemplateCsv, previewImport } from './import.service.js';
+import { buildImportTemplate, commitImport, previewImport } from './import.service.js';
 import { ownerFilter, targetOwnerId } from '../../lib/scope.js';
 
 const createResultSchema = z.object({
@@ -141,12 +141,14 @@ export async function transactionRoutes(fastify: FastifyInstance) {
     (req) => svc().remove(ownerFilter(req), req.params.id, req.query.scope),
   );
 
-  // ---- Importação em massa por CSV (limite 50) ----
-  app.get('/import/template', { schema: { tags: ['transactions'] } }, async (_req, reply) => {
+  // ---- Importação em massa por planilha XLSX (limite 50) ----
+  // O modelo já sai com as contas/categorias/fornecedores do usuário como menus suspensos.
+  app.get('/import/template', { schema: { tags: ['transactions'] } }, async (req, reply) => {
+    const xlsx = await buildImportTemplate(app.db(), targetOwnerId(req));
     reply
-      .header('Content-Type', 'text/csv; charset=utf-8')
-      .header('Content-Disposition', 'attachment; filename="modelo-lancamentos.csv"')
-      .send(importTemplateCsv());
+      .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('Content-Disposition', 'attachment; filename="modelo-lancamentos.xlsx"')
+      .send(xlsx);
   });
 
   app.post(
@@ -158,7 +160,7 @@ export async function transactionRoutes(fastify: FastifyInstance) {
         response: { 200: importPreviewResponseSchema },
       },
     },
-    (req) => previewImport(app.db(), targetOwnerId(req), req.body.csv),
+    (req) => previewImport(app.db(), targetOwnerId(req), req.body.xlsx),
   );
 
   app.post(
@@ -170,6 +172,6 @@ export async function transactionRoutes(fastify: FastifyInstance) {
         response: { 200: importCommitResponseSchema },
       },
     },
-    (req) => commitImport(app.db(), targetOwnerId(req), req.body.csv),
+    (req) => commitImport(app.db(), targetOwnerId(req), req.body.xlsx),
   );
 }
