@@ -21,6 +21,7 @@ import { authRoutes } from './modules/auth/auth.routes.js';
 import { userRoutes } from './modules/users/users.routes.js';
 import { accountRoutes } from './modules/accounts/accounts.routes.js';
 import { categoryRoutes } from './modules/categories/categories.routes.js';
+import { auditRoutes } from './modules/audit/audit.routes.js';
 import { transactionRoutes } from './modules/transactions/transactions.routes.js';
 import { creditCardRoutes } from './modules/credit-cards/credit-cards.routes.js';
 import { invoiceRoutes } from './modules/invoices/invoices.routes.js';
@@ -102,6 +103,7 @@ export async function buildApp(): Promise<AppInstance> {
       await api.register(settingsRoutes, { prefix: '/settings' });
       await api.register(notificationRoutes, { prefix: '/notifications' });
       await api.register(changelogRoutes, { prefix: '/changelog' });
+      await api.register(auditRoutes, { prefix: '/audit' });
       await api.register(cronRoutes, { prefix: '/internal' });
     },
     { prefix: '/api/v1' },

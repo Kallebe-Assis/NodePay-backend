@@ -256,36 +256,61 @@ export class ReportsService {
         competenceDate: { gte: isoToDbDate(q.from), lte: isoToDbDate(q.to) },
         ...filtersWhere(q),
       },
-      select: { amount: true, type: true, competenceDate: true, category: { select: { name: true } } },
+      select: {
+        amount: true,
+        type: true,
+        competenceDate: true,
+        category: { select: { name: true, parent: { select: { name: true } } } },
+      },
     });
 
     const months = this.monthsInRange(q.from, q.to);
-    type Bucket = Map<string, Map<string, number>>; // categoria -> mês -> centavos
+    // categoria (raiz) -> { total por mês, e o detalhe por subcategoria }
+    type Bucket = Map<string, { total: Map<string, number>; subs: Map<string, Map<string, number>> }>;
     const expense: Bucket = new Map();
     const income: Bucket = new Map();
-    const put = (b: Bucket, cat: string, month: string, v: number) => {
-      const row = b.get(cat) ?? new Map<string, number>();
-      row.set(month, (row.get(month) ?? 0) + v);
-      b.set(cat, row);
+    const add = (m: Map<string, number>, month: string, v: number) => m.set(month, (m.get(month) ?? 0) + v);
+    const put = (b: Bucket, root: string, subName: string | null, month: string, v: number) => {
+      const node = b.get(root) ?? { total: new Map<string, number>(), subs: new Map<string, Map<string, number>>() };
+      add(node.total, month, v);
+      // sem subcategoria = lançado direto na categoria
+      const key = subName ?? '(direto na categoria)';
+      const row = node.subs.get(key) ?? new Map<string, number>();
+      add(row, month, v);
+      node.subs.set(key, row);
+      b.set(root, node);
     };
     for (const t of txns) {
-      const name = t.category?.name ?? 'Sem categoria';
+      const cat = t.category;
+      const root = cat ? (cat.parent?.name ?? cat.name) : 'Sem categoria';
+      const subName = cat?.parent ? cat.name : null;
       const month = dbDateToIso(t.competenceDate).slice(0, 7);
-      if (INFLOW_TYPES.includes(t.type)) put(income, name, month, nb(t.amount));
-      else if (OUTFLOW_TYPES.includes(t.type)) put(expense, name, month, nb(t.amount));
+      if (INFLOW_TYPES.includes(t.type)) put(income, root, subName, month, nb(t.amount));
+      else if (OUTFLOW_TYPES.includes(t.type)) put(expense, root, subName, month, nb(t.amount));
     }
 
+    // Cada categoria aparece com o total; quando tem subcategorias, elas vêm logo abaixo ("› Sub").
+    // O total geral soma só as categorias (as linhas "›" são detalhe, não somam de novo).
     const section = (title: string, b: Bucket) => {
-      const cats = [...b.keys()].sort();
+      const roots = [...b.keys()].sort((a, c) => a.localeCompare(c, 'pt-BR'));
       const head = ['Categoria', ...months, 'Total'];
-      const lines = cats.map((c) => {
-        const row = b.get(c)!;
-        const vals = months.map((m) => row.get(m) ?? 0);
-        const total = vals.reduce((s, v) => s + v, 0);
-        return { c, vals, total };
-      });
-      const totalRow = months.map((m) =>
-        lines.reduce((s, l) => s + (l.vals[months.indexOf(m)] ?? 0), 0),
+      const valsOf = (row: Map<string, number>) => months.map((m) => row.get(m) ?? 0);
+      const lines: { c: string; vals: number[]; total: number; detail: boolean }[] = [];
+      for (const root of roots) {
+        const node = b.get(root)!;
+        const vals = valsOf(node.total);
+        lines.push({ c: root, vals, total: vals.reduce((s, v) => s + v, 0), detail: false });
+        const hasRealSubs = [...node.subs.keys()].some((k) => k !== '(direto na categoria)');
+        if (hasRealSubs) {
+          const subs = [...node.subs.keys()].sort((a, c) => a.localeCompare(c, 'pt-BR'));
+          for (const s of subs) {
+            const sv = valsOf(node.subs.get(s)!);
+            lines.push({ c: `   › ${s}`, vals: sv, total: sv.reduce((x, v) => x + v, 0), detail: true });
+          }
+        }
+      }
+      const totalRow = months.map((_, i) =>
+        lines.filter((l) => !l.detail).reduce((s, l) => s + (l.vals[i] ?? 0), 0),
       );
       return { title, head, lines, totalRow, grand: totalRow.reduce((s, v) => s + v, 0) };
     };

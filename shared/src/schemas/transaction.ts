@@ -237,8 +237,8 @@ export const listTransactionsQuerySchema = paginationQuerySchema.extend({
   status: transactionStatusSchema.optional(),
   /** vários status de uma vez, separados por vírgula (ex.: "PENDING,PARTIAL"); tem prioridade sobre `status` */
   statuses: z.string().max(120).optional(),
-  /** filtro rápido: todos / despesas / receitas / compras no cartão */
-  flow: z.enum(['all', 'expense', 'income', 'card']).optional(),
+  /** filtro rápido: cash = despesas e receitas da conta (sem cartão) · expense · income · card = compras no cartão · all = tudo (menos transferências) */
+  flow: z.enum(['cash', 'expense', 'income', 'card', 'all']).optional(),
   minAmount: z.coerce.number().int().nonnegative().optional(), // centavos
   maxAmount: z.coerce.number().int().nonnegative().optional(),
   search: z.string().max(120).optional(),
@@ -325,9 +325,9 @@ export interface InstallmentPreviewRow {
 }
 
 /* ---------------------------------------------------------------------------
- * Importação em massa de lançamentos por planilha XLSX (limite: 50 por importação)
+ * Importação em massa de lançamentos por planilha XLSX (limite: 250 por importação)
  * ------------------------------------------------------------------------- */
-export const IMPORT_MAX_ROWS = 50;
+export const IMPORT_MAX_ROWS = 250;
 
 /** Colunas do modelo XLSX (nesta ordem) — só `data`..`pago` são obrigatórias. */
 export const IMPORT_COLUMNS = [
@@ -344,11 +344,28 @@ export const IMPORT_COLUMNS = [
   'observacoes',
 ] as const;
 
+/**
+ * Um problema encontrado numa linha: em qual coluna, o que está errado e como
+ * corrigir. `message` já cita o valor que veio na planilha.
+ */
+export const importIssueSchema = z.object({
+  /** cabeçalho da coluna (um de `IMPORT_COLUMNS`) */
+  column: z.string(),
+  message: z.string(),
+  /** como corrigir (sugestão de nome parecido, opções válidas…) */
+  hint: z.string().nullable(),
+});
+export type ImportIssue = z.infer<typeof importIssueSchema>;
+
 /** Uma linha já analisada e validada pelo servidor. */
 export const importRowSchema = z.object({
+  /** número da linha na planilha (a 1ª linha de dados é a 2) */
   line: z.number().int(),
   ok: z.boolean(),
+  /** resumo dos problemas em uma frase (vazio quando `ok`) */
   error: z.string().nullable(),
+  /** cada problema da linha, com a coluna e a dica de correção */
+  issues: z.array(importIssueSchema),
   /** valores normalizados (quando `ok`) */
   date: z.string(),
   direction: z.enum(['expense', 'income']),
@@ -366,7 +383,7 @@ export const importRowSchema = z.object({
 export type ImportRow = z.infer<typeof importRowSchema>;
 
 /**
- * A planilha .xlsx vai em base64 dentro do JSON (50 linhas pesam poucos KB).
+ * A planilha .xlsx vai em base64 dentro do JSON (250 linhas pesam algumas dezenas de KB).
  * O teto de ~700 mil caracteres cabe no `bodyLimit` de 1 MB do Fastify.
  */
 export const importPreviewBodySchema = z.object({ xlsx: z.string().min(1).max(700_000) });

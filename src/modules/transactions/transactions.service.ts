@@ -466,12 +466,10 @@ export class TransactionsService {
     scope: { userId?: string },
     q: Omit<ListTransactionsQuery, 'page' | 'pageSize'>,
   ): Prisma.TransactionWhereInput {
-    const EXPENSE_FLOW: TransactionType[] = [
-      'EXPENSE',
-      'CARD_EXPENSE',
-      'INVOICE_PAYMENT',
-      'LOAN_INSTALLMENT',
-    ];
+    // Despesa/receita = o que mexe no saldo da CONTA. Compra no cartão não é
+    // despesa de conta (só vira despesa quando a fatura é paga — INVOICE_PAYMENT),
+    // então tem aba própria e não aparece em "Despesas" nem em "Despesas e receitas".
+    const EXPENSE_FLOW: TransactionType[] = ['EXPENSE', 'INVOICE_PAYMENT', 'LOAN_INSTALLMENT'];
     const INCOME_FLOW: TransactionType[] = ['INCOME', 'LOAN_DISBURSEMENT'];
 
     // categoria: subcategoria específica > categoria-pai (inclui filhas)
@@ -521,11 +519,13 @@ export class TransactionsService {
           ? { type: { in: EXPENSE_FLOW } }
           : q.flow === 'income'
             ? { type: { in: INCOME_FLOW } }
-            : q.flow === 'card'
-              ? { type: 'CARD_EXPENSE' }
-              : // livro-razão comum não mostra transferências (elas têm tela própria);
-                // o saldo das contas já é ajustado por computeBalances.
-                { type: { not: 'TRANSFER' } }),
+            : q.flow === 'cash'
+              ? { type: { in: [...EXPENSE_FLOW, ...INCOME_FLOW] } }
+              : q.flow === 'card'
+                ? { type: 'CARD_EXPENSE' }
+                : // livro-razão comum não mostra transferências (elas têm tela própria);
+                  // o saldo das contas já é ajustado por computeBalances.
+                  { type: { not: 'TRANSFER' } }),
       ...(statusList.length ? { status: { in: statusList } } : q.status ? { status: q.status } : {}),
       ...(q.minAmount != null || q.maxAmount != null
         ? {
@@ -797,6 +797,7 @@ export class TransactionsService {
       await this.assertPlace(current.userId, body.placeId || undefined);
       const rec = await this.db.recurrence.findUnique({ where: { id: current.recurrenceId } });
       const canAmount = rec?.mode === 'FIXED';
+      await this.applySeriesStatus(current, body);
 
       // Recorrência FIXA + data mudou: remaneja a data de TODAS as ocorrências
       // em escopo (preservando o espaçamento semanal/mensal/anual a partir da
@@ -902,6 +903,38 @@ export class TransactionsService {
     });
     if (row.invoiceId) await recalcInvoiceTotal(this.db, row.invoiceId);
     return this.present(row);
+  }
+
+  /**
+   * Status numa edição de série: a ocorrência editada recebe exatamente o
+   * status/pagamento escolhido; as demais do alcance só acompanham a troca
+   * entre PENDENTE e AGENDADO (e só as que ainda estão em aberto) — marcar
+   * "pago"/"cancelado" continua sendo por ocorrência, nunca em bloco.
+   */
+  private async applySeriesStatus(
+    current: { id: string; status: string; recurrenceId: string | null; competenceDate: Date },
+    body: UpdateTransactionBody,
+  ) {
+    if (body.status === undefined || body.status === current.status) return;
+    await this.db.transaction.update({
+      where: { id: current.id },
+      data: {
+        status: body.status,
+        paidDate: body.paidDate === null ? null : body.paidDate ? isoToDbDate(body.paidDate) : undefined,
+        paidAmount: body.paidAmount != null ? numToBig(body.paidAmount) : undefined,
+      },
+    });
+    if ((body.status === 'PENDING' || body.status === 'SCHEDULED') && current.recurrenceId) {
+      await this.db.transaction.updateMany({
+        where: {
+          recurrenceId: current.recurrenceId,
+          id: { not: current.id },
+          status: { in: ['PENDING', 'SCHEDULED'] },
+          ...(body.scope === 'forward' ? { competenceDate: { gte: current.competenceDate } } : {}),
+        },
+        data: { status: body.status },
+      });
+    }
   }
 
   /** Campos "de conteúdo" que uma edição pode trazer junto com a mudança de data. */

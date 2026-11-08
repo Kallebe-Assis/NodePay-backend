@@ -27,6 +27,12 @@ const schema = z.object({
   WEB_ORIGIN: z.string().default('http://localhost:5173'),
 
   DATABASE_URL: z.string().default(''),
+  /**
+   * Conexões que o Prisma abre com o banco (só vale se a DATABASE_URL não trouxer
+   * `connection_limit`). O padrão do Prisma é núcleos × 2 + 1 — 25 num PC de 12 núcleos —,
+   * e o pooler do Supabase em modo sessão aceita só 15 clientes no TOTAL (Render incluído).
+   */
+  DB_CONNECTION_LIMIT: z.coerce.number().int().min(1).max(50).default(5),
 
   JWT_ACCESS_SECRET: z.string().min(16).default(DEV_JWT_ACCESS_SECRET),
   JWT_REFRESH_SECRET: z.string().min(16).default(DEV_JWT_REFRESH_SECRET),

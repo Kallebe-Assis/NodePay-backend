@@ -4,6 +4,9 @@ import { z } from 'zod';
 import {
   bulkPayBodySchema,
   bulkPayResponseSchema,
+  cardImportCommitBodySchema,
+  cardImportCommitResponseSchema,
+  cardImportPreviewResponseSchema,
   createTransactionBodySchema,
   importCommitResponseSchema,
   importPreviewBodySchema,
@@ -16,6 +19,7 @@ import {
 } from '@nodepay/shared';
 import { TransactionsService } from './transactions.service.js';
 import { buildImportTemplate, commitImport, previewImport } from './import.service.js';
+import { buildCardImportTemplate, commitCardImport, previewCardImport } from './card-import.service.js';
 import { ownerFilter, targetOwnerId } from '../../lib/scope.js';
 
 const createResultSchema = z.object({
@@ -141,7 +145,7 @@ export async function transactionRoutes(fastify: FastifyInstance) {
     (req) => svc().remove(ownerFilter(req), req.params.id, req.query.scope),
   );
 
-  // ---- Importação em massa por planilha XLSX (limite 50) ----
+  // ---- Importação em massa por planilha XLSX (limite 250) ----
   // O modelo já sai com as contas/categorias/fornecedores do usuário como menus suspensos.
   app.get('/import/template', { schema: { tags: ['transactions'] } }, async (req, reply) => {
     const xlsx = await buildImportTemplate(app.db(), targetOwnerId(req));
@@ -173,5 +177,38 @@ export async function transactionRoutes(fastify: FastifyInstance) {
       },
     },
     (req) => commitImport(app.db(), targetOwnerId(req), req.body.xlsx),
+  );
+
+  // ---- Importação em massa de FATURA DE CARTÃO por planilha XLSX ----
+  app.get('/import/card/template', { schema: { tags: ['transactions'] } }, async (req, reply) => {
+    const xlsx = await buildCardImportTemplate(app.db(), targetOwnerId(req));
+    reply
+      .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('Content-Disposition', 'attachment; filename="modelo-fatura-cartao.xlsx"')
+      .send(xlsx);
+  });
+
+  app.post(
+    '/import/card/preview',
+    {
+      schema: {
+        tags: ['transactions'],
+        body: importPreviewBodySchema,
+        response: { 200: cardImportPreviewResponseSchema },
+      },
+    },
+    (req) => previewCardImport(app.db(), targetOwnerId(req), req.body.xlsx),
+  );
+
+  app.post(
+    '/import/card/commit',
+    {
+      schema: {
+        tags: ['transactions'],
+        body: cardImportCommitBodySchema,
+        response: { 200: cardImportCommitResponseSchema },
+      },
+    },
+    (req) => commitCardImport(app.db(), targetOwnerId(req), req.body.xlsx, { lines: req.body.lines }),
   );
 }

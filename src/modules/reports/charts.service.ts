@@ -55,7 +55,7 @@ export class ChartsService {
 
     const categories = await this.db.category.findMany({
       where: userWhere,
-      select: { id: true, name: true, color: true },
+      select: { id: true, name: true, color: true, parentId: true },
     });
     const catMap = new Map(categories.map((c) => [c.id, c]));
 
@@ -105,12 +105,15 @@ export class ChartsService {
       byMonth.set(month, slot);
     }
 
+    const parentName = (parentId: string | null | undefined) => (parentId ? (catMap.get(parentId)?.name ?? null) : null);
     const catRows = (m: Map<string | null, number>) =>
       [...m.entries()]
         .map(([categoryId, total]) => ({
           categoryId,
           name: categoryId ? (catMap.get(categoryId)?.name ?? 'Sem categoria') : 'Sem categoria',
           color: categoryId ? (catMap.get(categoryId)?.color ?? null) : null,
+          parentId: categoryId ? (catMap.get(categoryId)?.parentId ?? null) : null,
+          parentName: categoryId ? parentName(catMap.get(categoryId)?.parentId) : null,
           total,
         }))
         .sort((a, b) => b.total - a.total);

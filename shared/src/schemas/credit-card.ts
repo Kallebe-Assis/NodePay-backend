@@ -64,6 +64,10 @@ export const invoiceSchema = z.object({
   dueDate: isoDateSchema,
   status: invoiceStatusSchema,
   total: z.number().int(),
+  /** soma das antecipações (pagamentos parciais) já feitas nesta fatura */
+  prepaid: z.number().int(),
+  /** quanto ainda falta pagar: total − antecipado (0 numa fatura paga) */
+  remaining: z.number().int(),
   paidTransactionId: z.string().nullable(),
 });
 export type Invoice = z.infer<typeof invoiceSchema>;
@@ -71,7 +75,7 @@ export type Invoice = z.infer<typeof invoiceSchema>;
 export const payInvoiceBodySchema = z.object({
   accountId: z.string().min(1),
   paidDate: isoDateSchema,
-  amount: z.number().int().positive().optional(), // default: total da fatura
+  amount: z.number().int().positive().optional(), // default: o que FALTA pagar (total − antecipado)
   /**
    * Contar este pagamento nos totais/dashboard como despesa? Default true.
    * Desligar evita duplicar quem já contabiliza cada compra do cartão à
@@ -80,3 +84,15 @@ export const payInvoiceBodySchema = z.object({
   includeInTotals: z.boolean().optional(),
 });
 export type PayInvoiceBody = z.infer<typeof payInvoiceBodySchema>;
+
+/**
+ * Antecipação PARCIAL da fatura: paga uma parte agora (lançada como despesa
+ * liquidada na conta) e a fatura continua em aberto com o que falta.
+ */
+export const prepayInvoiceBodySchema = z.object({
+  accountId: z.string().min(1),
+  paidDate: isoDateSchema,
+  amount: z.number().int().positive(),
+  includeInTotals: z.boolean().optional(),
+});
+export type PrepayInvoiceBody = z.infer<typeof prepayInvoiceBodySchema>;

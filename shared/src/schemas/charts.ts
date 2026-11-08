@@ -20,6 +20,9 @@ const catRow = z.object({
   categoryId: z.string().nullable(),
   name: z.string(),
   color: z.string().nullable(),
+  /** categoria-pai quando a linha é uma subcategoria (para agrupar por categoria) */
+  parentId: z.string().nullable(),
+  parentName: z.string().nullable(),
   total: z.number().int(),
 });
 

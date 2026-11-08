@@ -15,6 +15,9 @@ export const categoryBreakdownRowSchema = z.object({
   categoryId: z.string().nullable(),
   categoryName: z.string(),
   color: z.string().nullable(),
+  /** categoria-pai quando a linha é uma subcategoria (para agrupar por categoria) */
+  parentId: z.string().nullable(),
+  parentName: z.string().nullable(),
   total: z.number().int(),
   share: z.number(), // 0..1
 });

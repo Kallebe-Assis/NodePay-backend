@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { invoiceSchema, payInvoiceBodySchema } from '@nodepay/shared';
+import { invoiceSchema, payInvoiceBodySchema, prepayInvoiceBodySchema } from '@nodepay/shared';
 import { InvoicesService } from './invoices.service.js';
 import { ownerFilter } from '../../lib/scope.js';
 
-/** Rotas de **faturas** de cartão: listar, fechar e pagar (gera lançamento na conta). */
+/** Rotas de **faturas** de cartão: listar, fechar, antecipar parte e pagar (geram lançamento na conta). */
 export async function invoiceRoutes(fastify: FastifyInstance) {
   const app = fastify.withTypeProvider<ZodTypeProvider>();
   app.addHook('preHandler', app.authenticate);
@@ -43,6 +43,19 @@ export async function invoiceRoutes(fastify: FastifyInstance) {
     '/:id/reopen',
     { schema: { tags: ['invoices'], params: z.object({ id: z.string() }), response: { 200: invoiceSchema } } },
     (req) => svc().reopen(ownerFilter(req), req.params.id),
+  );
+
+  app.post(
+    '/:id/prepay',
+    {
+      schema: {
+        tags: ['invoices'],
+        params: z.object({ id: z.string() }),
+        body: prepayInvoiceBodySchema,
+        response: { 200: invoiceSchema },
+      },
+    },
+    (req) => svc().prepay(ownerFilter(req), req.params.id, req.body),
   );
 
   app.post(

@@ -33,6 +33,37 @@ export async function ensureInvoice(
   });
 }
 
+/**
+ * Quanto já foi ANTECIPADO (pagamentos parciais) em cada fatura. Uma antecipação
+ * é um INVOICE_PAYMENT do mesmo cartão com competência = data de fechamento da
+ * fatura (a mesma regra do pagamento final) — o pagamento final, apontado por
+ * `paidTransactionId`, não entra na conta.
+ */
+export async function prepaidByInvoice(
+  db: Db,
+  invoices: { id: string; creditCardId: string; closingDate: Date; paidTransactionId: string | null }[],
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>(invoices.map((i) => [i.id, 0]));
+  if (invoices.length === 0) return out;
+
+  const rows = await db.transaction.findMany({
+    where: {
+      type: 'INVOICE_PAYMENT',
+      status: { not: 'CANCELED' },
+      creditCardId: { in: [...new Set(invoices.map((i) => i.creditCardId))] },
+      competenceDate: { in: [...new Set(invoices.map((i) => i.closingDate.getTime()))].map((t) => new Date(t)) },
+    },
+    select: { id: true, amount: true, creditCardId: true, competenceDate: true },
+  });
+  const finalPayments = new Set(invoices.map((i) => i.paidTransactionId).filter((v): v is string => !!v));
+  for (const r of rows) {
+    if (finalPayments.has(r.id)) continue;
+    const inv = invoices.find((i) => i.creditCardId === r.creditCardId && i.closingDate.getTime() === r.competenceDate.getTime());
+    if (inv) out.set(inv.id, (out.get(inv.id) ?? 0) + nb(r.amount));
+  }
+  return out;
+}
+
 /** Recalcula o total materializado de uma fatura a partir dos seus itens. */
 export async function recalcInvoiceTotal(db: Db, invoiceId: string) {
   const agg = await db.transaction.aggregate({

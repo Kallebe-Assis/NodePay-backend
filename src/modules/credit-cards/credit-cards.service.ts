@@ -3,7 +3,7 @@ import type { CreateCreditCardBody, UpdateCreditCardBody } from '@nodepay/shared
 import { Errors } from '../../lib/errors.js';
 import { nb, numToBig } from '../../lib/money.js';
 import { dbDateToIso } from '../../lib/date.js';
-import { verifiedInvoiceTotals } from '../invoices/invoice.helpers.js';
+import { prepaidByInvoice, verifiedInvoiceTotals } from '../invoices/invoice.helpers.js';
 
 type NextInvoice = { total: number; dueDate: string } | null;
 
@@ -25,14 +25,18 @@ export class CreditCardsService {
     const openInvoices = await this.db.invoice.findMany({
       where: { ...userWhere, status: { in: ['OPEN', 'CLOSED'] } },
       orderBy: { dueDate: 'asc' },
-      select: { id: true, creditCardId: true, dueDate: true },
+      select: { id: true, creditCardId: true, dueDate: true, closingDate: true, paidTransactionId: true },
     });
-    const real = await verifiedInvoiceTotals(this.db, openInvoices.map((i) => i.id));
+    const [real, prepaid] = await Promise.all([
+      verifiedInvoiceTotals(this.db, openInvoices.map((i) => i.id)),
+      prepaidByInvoice(this.db, openInvoices),
+    ]);
 
     const openByCard = new Map<string, number>();
     const nextByCard = new Map<string, NextInvoice>();
     for (const inv of openInvoices) {
-      const total = real.get(inv.id) ?? 0;
+      // o que ainda falta pagar: total menos o que já foi antecipado
+      const total = Math.max((real.get(inv.id) ?? 0) - (prepaid.get(inv.id) ?? 0), 0);
       openByCard.set(inv.creditCardId, (openByCard.get(inv.creditCardId) ?? 0) + total);
       // "próxima fatura" = a primeira (já ordenado por vencimento) de cada cartão
       if (!nextByCard.has(inv.creditCardId)) {
@@ -53,15 +57,19 @@ export class CreditCardsService {
     const openInvoices = await this.db.invoice.findMany({
       where: { creditCardId: id, status: { in: ['OPEN', 'CLOSED'] } },
       orderBy: { dueDate: 'asc' },
-      select: { id: true, dueDate: true },
+      select: { id: true, creditCardId: true, dueDate: true, closingDate: true, paidTransactionId: true },
     });
-    const real = await verifiedInvoiceTotals(this.db, openInvoices.map((i) => i.id));
-    const openTotal = [...real.values()].reduce((s, v) => s + v, 0);
+    const [real, prepaid] = await Promise.all([
+      verifiedInvoiceTotals(this.db, openInvoices.map((i) => i.id)),
+      prepaidByInvoice(this.db, openInvoices),
+    ]);
+    const remaining = (invId: string) => Math.max((real.get(invId) ?? 0) - (prepaid.get(invId) ?? 0), 0);
+    const openTotal = openInvoices.reduce((s, i) => s + remaining(i.id), 0);
     const next = openInvoices[0];
     return this.present(
       card,
       openTotal,
-      next ? { total: real.get(next.id) ?? 0, dueDate: dbDateToIso(next.dueDate) } : null,
+      next ? { total: remaining(next.id), dueDate: dbDateToIso(next.dueDate) } : null,
     );
   }
 

@@ -7,11 +7,11 @@ export class SettingsService {
   constructor(private readonly db: PrismaClient) {}
 
   private async ensure(userId: string) {
-    return this.db.userSettings.upsert({
-      where: { userId },
-      create: { userId },
-      update: {},
-    });
+    // Lê primeiro: o `upsert` do Prisma vira BEGIN + SELECT + SELECT + SELECT + COMMIT (5 idas ao banco),
+    // e esta rota roda em toda tela. Só cria quando a linha ainda não existe.
+    const found = await this.db.userSettings.findUnique({ where: { userId } });
+    if (found) return found;
+    return this.db.userSettings.upsert({ where: { userId }, create: { userId }, update: {} });
   }
 
   async get(userId: string) {

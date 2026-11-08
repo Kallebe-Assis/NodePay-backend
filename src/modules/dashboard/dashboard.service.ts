@@ -69,7 +69,7 @@ export class DashboardService {
           },
         }),
         computeBalances(this.db, { userId }, { dashboardOnly: true }),
-        this.db.category.findMany({ where: { userId }, select: { id: true, name: true, color: true } }),
+        this.db.category.findMany({ where: { userId }, select: { id: true, name: true, color: true, parentId: true } }),
         this.db.creditCard.findMany({
           where: { userId, archived: false },
           select: { creditLimit: true },
@@ -223,6 +223,10 @@ export class DashboardService {
       .filter((t) => t.type === 'LOAN_INSTALLMENT' && t.status !== 'PAID')
       .reduce((s, t) => s + Math.max(nb(t.amount) - nb(t.paidAmount), 0), 0);
 
+    const parentNameOf = (id: string | null) => {
+      const parentId = id ? catName.get(id)?.parentId : null;
+      return parentId ? (catName.get(parentId)?.name ?? null) : null;
+    };
     const breakdown = (m: Map<string | null, number>) => {
       const total = [...m.values()].reduce((s, v) => s + v, 0) || 1;
       return [...m.entries()]
@@ -232,6 +236,8 @@ export class DashboardService {
             ? (catName.get(categoryId)?.name ?? 'Sem categoria')
             : 'Sem categoria',
           color: categoryId ? (catName.get(categoryId)?.color ?? null) : null,
+          parentId: categoryId ? (catName.get(categoryId)?.parentId ?? null) : null,
+          parentName: parentNameOf(categoryId),
           total: val,
           share: val / total,
         }))
