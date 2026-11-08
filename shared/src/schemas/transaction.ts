@@ -262,6 +262,14 @@ export const listTransactionsQuerySchema = paginationQuerySchema.extend({
 });
 export type ListTransactionsQuery = z.infer<typeof listTransactionsQuerySchema>;
 
+/** Formatos de exportação da tela de Lançamentos (mesmos filtros da listagem). */
+export const EXPORT_FORMATS = ['csv', 'txt', 'json', 'xlsx'] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+export const exportTransactionsQuerySchema = listTransactionsQuerySchema.extend({
+  format: z.enum(EXPORT_FORMATS).default('csv'),
+});
+export type ExportTransactionsQuery = z.infer<typeof exportTransactionsQuerySchema>;
+
 /** Totais do conjunto filtrado (não só a página) — rodapé da tela de Lançamentos. */
 export const transactionListTotalsSchema = z.object({
   count: z.number().int(),

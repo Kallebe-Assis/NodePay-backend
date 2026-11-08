@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs';
 import { Prisma } from '@prisma/client';
 import type { PrismaClient, TransactionType } from '@prisma/client';
 import {
@@ -645,10 +646,8 @@ export class TransactionsService {
   }
 
   /** Exporta os lançamentos que casam com os filtros como CSV (pt-BR, ';'). */
-  async exportCsv(
-    scope: { userId?: string },
-    q: Omit<ListTransactionsQuery, 'page' | 'pageSize'>,
-  ): Promise<string> {
+  /** Linhas normalizadas da exportação (mesmos filtros da listagem). */
+  private async exportRows(scope: { userId?: string }, q: Omit<ListTransactionsQuery, 'page' | 'pageSize'>) {
     const rows = await this.db.transaction.findMany({
       where: this.listWhere(scope, q),
       orderBy: [{ competenceDate: 'desc' }, { createdAt: 'desc' }],
@@ -659,7 +658,6 @@ export class TransactionsService {
         creditCard: { select: { name: true } },
       },
     });
-
     const STATUS: Record<string, string> = {
       PENDING: 'Pendente',
       SCHEDULED: 'Agendado',
@@ -667,25 +665,96 @@ export class TransactionsService {
       PAID: 'Pago',
       CANCELED: 'Cancelado',
     };
-    const esc = (v: string) => (/[";\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-    const header = ['data', 'tipo', 'descricao', 'valor', 'conta', 'cartao', 'categoria', 'status', 'pago_em'];
-    const lines = rows.map((r) => {
-      const signed = INFLOW_TYPES.includes(r.type) ? nb(r.amount) : -nb(r.amount);
-      return [
-        dbDateToIso(r.competenceDate),
-        r.type,
-        r.description,
-        (signed / 100).toFixed(2).replace('.', ','),
-        r.account?.name ?? '',
-        r.creditCard?.name ?? '',
-        r.category?.name ?? '',
-        STATUS[r.status] ?? r.status,
-        r.paidDate ? dbDateToIso(r.paidDate) : '',
-      ]
-        .map((c) => esc(String(c)))
-        .join(';');
+    return rows.map((r) => {
+      const cents = INFLOW_TYPES.includes(r.type) ? nb(r.amount) : -nb(r.amount);
+      return {
+        data: dbDateToIso(r.competenceDate),
+        tipo: r.type as string,
+        descricao: r.description,
+        cents,
+        conta: r.account?.name ?? '',
+        cartao: r.creditCard?.name ?? '',
+        categoria: r.category?.name ?? '',
+        parcela: r.installmentTotal ? `${r.installmentNumber}/${r.installmentTotal}` : '',
+        status: STATUS[r.status] ?? r.status,
+        pago_em: r.paidDate ? dbDateToIso(r.paidDate) : '',
+      };
     });
-    return `﻿${header.join(';')}\r\n${lines.join('\r\n')}\r\n`;
+  }
+
+  async exportFile(
+    scope: { userId?: string },
+    q: Omit<ListTransactionsQuery, 'page' | 'pageSize'>,
+    format: 'csv' | 'txt' | 'json' | 'xlsx',
+  ): Promise<{ body: string | Buffer; contentType: string; filename: string }> {
+    const rows = await this.exportRows(scope, q);
+    const header = ['data', 'tipo', 'descricao', 'valor', 'conta', 'cartao', 'categoria', 'parcela', 'status', 'pago_em'];
+    const brl = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
+    const cells = (r: (typeof rows)[number]) => [
+      r.data, r.tipo, r.descricao, brl(r.cents), r.conta, r.cartao, r.categoria, r.parcela, r.status, r.pago_em,
+    ];
+
+    if (format === 'json') {
+      const body = JSON.stringify(
+        rows.map(({ cents, ...r }) => ({
+          data: r.data,
+          tipo: r.tipo,
+          descricao: r.descricao,
+          valor: cents / 100,
+          valorCentavos: cents,
+          conta: r.conta || null,
+          cartao: r.cartao || null,
+          categoria: r.categoria || null,
+          parcela: r.parcela || null,
+          status: r.status,
+          pagoEm: r.pago_em || null,
+        })),
+        null,
+        2,
+      );
+      return { body, contentType: 'application/json; charset=utf-8', filename: 'lancamentos.json' };
+    }
+
+    if (format === 'txt') {
+      // texto separado por TAB, uma linha por lançamento — cola direto em editor/planilha
+      const clean = (v: string) => v.replace(/[\t\r\n]+/g, ' ');
+      const body = [header, ...rows.map(cells)].map((l) => l.map(clean).join('\t')).join('\r\n') + '\r\n';
+      return { body: `﻿${body}`, contentType: 'text/plain; charset=utf-8', filename: 'lancamentos.txt' };
+    }
+
+    if (format === 'xlsx') {
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('Lançamentos', { views: [{ state: 'frozen', ySplit: 1 }] });
+      ws.columns = [
+        { header: 'Data', key: 'data', width: 12 },
+        { header: 'Tipo', key: 'tipo', width: 18 },
+        { header: 'Descrição', key: 'descricao', width: 38 },
+        { header: 'Valor', key: 'valor', width: 14, style: { numFmt: '#,##0.00;[Red]-#,##0.00' } },
+        { header: 'Conta', key: 'conta', width: 20 },
+        { header: 'Cartão', key: 'cartao', width: 20 },
+        { header: 'Categoria', key: 'categoria', width: 22 },
+        { header: 'Parcela', key: 'parcela', width: 9 },
+        { header: 'Status', key: 'status', width: 12 },
+        { header: 'Pago em', key: 'pago_em', width: 12 },
+      ];
+      ws.getRow(1).font = { bold: true };
+      for (const r of rows) ws.addRow({ ...r, valor: r.cents / 100 });
+      ws.autoFilter = { from: 'A1', to: 'J1' };
+      const buf = Buffer.from(await wb.xlsx.writeBuffer());
+      return {
+        body: buf,
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        filename: 'lancamentos.xlsx',
+      };
+    }
+
+    const esc = (v: string) => (/[";\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const lines = rows.map((r) => cells(r).map((c) => esc(String(c))).join(';'));
+    return {
+      body: `﻿${header.join(';')}\r\n${lines.join('\r\n')}\r\n`,
+      contentType: 'text/csv; charset=utf-8',
+      filename: 'lancamentos.csv',
+    };
   }
 
   async get(scope: { userId?: string }, id: string) {

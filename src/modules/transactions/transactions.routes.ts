@@ -12,6 +12,7 @@ import {
   importPreviewBodySchema,
   importPreviewResponseSchema,
   listTransactionsQuerySchema,
+  exportTransactionsQuerySchema,
   markPaidBodySchema,
   transactionListTotalsSchema,
   transactionSchema,
@@ -120,16 +121,17 @@ export async function transactionRoutes(fastify: FastifyInstance) {
     (req) => svc().bulkPay(ownerFilter(req), req.body.ids, req.body.paidDate),
   );
 
-  // Exporta os lançamentos que casam com os MESMOS filtros da listagem, em CSV.
+  // Exporta os lançamentos que casam com os MESMOS filtros da listagem (CSV, TXT, JSON ou XLSX).
   app.get(
     '/export',
-    { schema: { tags: ['transactions'], querystring: listTransactionsQuerySchema } },
+    { schema: { tags: ['transactions'], querystring: exportTransactionsQuerySchema } },
     async (req, reply) => {
-      const csv = await svc().exportCsv(ownerFilter(req, req.query.userId), req.query);
+      const { format, ...filters } = req.query;
+      const file = await svc().exportFile(ownerFilter(req, req.query.userId), filters, format);
       reply
-        .header('Content-Type', 'text/csv; charset=utf-8')
-        .header('Content-Disposition', 'attachment; filename="lancamentos.csv"')
-        .send(csv);
+        .header('Content-Type', file.contentType)
+        .header('Content-Disposition', `attachment; filename="${file.filename}"`)
+        .send(file.body);
     },
   );
 
