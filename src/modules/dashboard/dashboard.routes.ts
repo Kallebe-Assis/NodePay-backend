@@ -6,7 +6,7 @@ import {
   netWorthQuerySchema,
   netWorthResponseSchema,
 } from '@nodepay/shared';
-import { DashboardService } from './dashboard.service.js';
+import { DashboardService, DEFAULT_COUNT } from './dashboard.service.js';
 import { targetOwnerId } from '../../lib/scope.js';
 
 /** Rota de **dashboard**: resumo agregado do mês (totais, saldos, cartões, breakdowns). */
@@ -38,6 +38,9 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
       },
     },
     (req) =>
-      new DashboardService(app.db()).netWorth(targetOwnerId(req, req.query.userId), req.query.months),
+      new DashboardService(app.db()).netWorth(targetOwnerId(req, req.query.userId), {
+        granularity: req.query.granularity,
+        count: req.query.count ?? (req.query.granularity === 'month' ? req.query.months : DEFAULT_COUNT[req.query.granularity]),
+      }),
   );
 }

@@ -22,6 +22,7 @@ import { Errors } from '../../lib/errors.js';
 import { nb, numToBig } from '../../lib/money.js';
 import { dbDateToIso, isoToDbDate } from '../../lib/date.js';
 import { ensureInvoice, recalcInvoiceTotal } from '../invoices/invoice.helpers.js';
+import { buildTransferLegs, isTransferLeg, legsOf, withTransferLegs, type TransferParent } from '../../lib/transfer-legs.js';
 
 /** Quantas ocorrências materializamos de saída (sem `occurrences` explícito) por frequência. */
 const FIXED_HORIZON_MONTHS = 12; // mensal/anual: ~12 ocorrências à frente
@@ -438,7 +439,8 @@ export class TransactionsService {
     await this.assertAccount(userId, body.toAccountId);
     await this.assertCategory(userId, body.categoryId);
     const today = todaySP();
-    const row = await this.db.transaction.create({
+    const row = await this.db.$transaction(async (tx) => {
+      const parent = await tx.transaction.create({
       data: {
         userId,
         type: 'TRANSFER',
@@ -455,8 +457,40 @@ export class TransactionsService {
         transferFlow: body.transferFlow || null,
         includeInTotals: body.includeInTotals,
       },
+      });
+      // despesa na conta de origem + receita na conta de destino (só aparecem em Lançamentos/extrato)
+      await tx.transaction.createMany({ data: buildTransferLegs(parent as unknown as TransferParent) });
+      return parent;
     });
     return { created: 1, transactions: [this.present(row)] };
+  }
+
+  /** Recria as 2 pernas a partir da transferência (depois de editar, pagar, cancelar...). */
+  private async syncTransferLegs(parent: { type: string; userId: string; transferGroupId: string | null }) {
+    if (parent.type !== 'TRANSFER' || !parent.transferGroupId) return;
+    const fresh = await withTransferLegs(() =>
+      this.db.transaction.findFirst({ where: { userId: parent.userId, transferGroupId: parent.transferGroupId, type: 'TRANSFER' } }),
+    );
+    if (!fresh) return;
+    await this.db.$transaction([
+      this.db.transaction.deleteMany({ where: legsOf(fresh.userId, fresh.transferGroupId!) }),
+      this.db.transaction.createMany({ data: buildTransferLegs(fresh as unknown as TransferParent) }),
+    ]);
+  }
+
+  /**
+   * Lê um lançamento para alterá-lo. As pernas de transferência são lançamentos de leitura: quem muda
+   * ou apaga é a transferência — aqui devolvemos um erro claro em vez de "não encontrado".
+   */
+  private async findForChange(scope: { userId?: string }, id: string) {
+    const row = await withTransferLegs(() =>
+      this.db.transaction.findFirst({ where: { id, ...(scope.userId ? { userId: scope.userId } : {}) } }),
+    );
+    if (!row) throw Errors.notFound('Lançamento');
+    if (isTransferLeg(row)) {
+      throw Errors.badRequest('Este lançamento foi gerado por uma transferência. Edite ou exclua pela tela de Transferências.');
+    }
+    return row;
   }
 
   // ---------------------------------------------------------------------------
@@ -572,6 +606,10 @@ export class TransactionsService {
   }
 
   async list(scope: { userId?: string }, q: ListTransactionsQuery) {
+    return withTransferLegs(() => this.listInner(scope, q));
+  }
+
+  private async listInner(scope: { userId?: string }, q: ListTransactionsQuery) {
     const where = this.listWhere(scope, q);
     const [rows, total, grouped] = await Promise.all([
       this.db.transaction.findMany({
@@ -586,7 +624,8 @@ export class TransactionsService {
       // (receita/despesa) e por status (pago/pendente/agendado).
       this.db.transaction.groupBy({
         by: ['type', 'status'],
-        where,
+        // lançamentos marcados "fora dos totais" (ex.: pernas de transferência neutra) aparecem na lista mas não somam
+        where: { AND: [where, { includeInTotals: true }] },
         _sum: { amount: true, paidAmount: true },
         _count: { _all: true },
       }),
@@ -648,16 +687,18 @@ export class TransactionsService {
   /** Exporta os lançamentos que casam com os filtros como CSV (pt-BR, ';'). */
   /** Linhas normalizadas da exportação (mesmos filtros da listagem). */
   private async exportRows(scope: { userId?: string }, q: Omit<ListTransactionsQuery, 'page' | 'pageSize'>) {
-    const rows = await this.db.transaction.findMany({
-      where: this.listWhere(scope, q),
-      orderBy: [{ competenceDate: 'desc' }, { createdAt: 'desc' }],
-      take: 5000,
-      include: {
-        account: { select: { name: true } },
-        category: { select: { name: true } },
-        creditCard: { select: { name: true } },
-      },
-    });
+    const rows = await withTransferLegs(() =>
+      this.db.transaction.findMany({
+        where: this.listWhere(scope, q),
+        orderBy: [{ competenceDate: 'desc' }, { createdAt: 'desc' }],
+        take: 5000,
+        include: {
+          account: { select: { name: true } },
+          category: { select: { name: true } },
+          creditCard: { select: { name: true } },
+        },
+      }),
+    );
     const STATUS: Record<string, string> = {
       PENDING: 'Pendente',
       SCHEDULED: 'Agendado',
@@ -758,9 +799,9 @@ export class TransactionsService {
   }
 
   async get(scope: { userId?: string }, id: string) {
-    const row = await this.db.transaction.findFirst({
-      where: { id, ...(scope.userId ? { userId: scope.userId } : {}) },
-    });
+    const row = await withTransferLegs(() =>
+      this.db.transaction.findFirst({ where: { id, ...(scope.userId ? { userId: scope.userId } : {}) } }),
+    );
     if (!row) throw Errors.notFound('Lançamento');
     return this.present(row);
   }
@@ -852,10 +893,7 @@ export class TransactionsService {
   }
 
   private async updateCore(scope: { userId?: string }, id: string, body: UpdateTransactionBody) {
-    const current = await this.db.transaction.findFirst({
-      where: { id, ...(scope.userId ? { userId: scope.userId } : {}) },
-    });
-    if (!current) throw Errors.notFound('Lançamento');
+    const current = await this.findForChange(scope, id);
 
     // ---- edição de série (forward / all) ----
     // Propaga só campos "de template": descrição, categoria, conta e — apenas
@@ -971,6 +1009,7 @@ export class TransactionsService {
       },
     });
     if (row.invoiceId) await recalcInvoiceTotal(this.db, row.invoiceId);
+    await this.syncTransferLegs(row);
     return this.present(row);
   }
 
@@ -1245,13 +1284,11 @@ export class TransactionsService {
 
   /** Pula/cancela uma ocorrência (ex.: "esse mês não teve"). */
   async skip(scope: { userId?: string }, id: string) {
-    const current = await this.db.transaction.findFirst({
-      where: { id, ...(scope.userId ? { userId: scope.userId } : {}) },
-    });
-    if (!current) throw Errors.notFound('Lançamento');
+    const current = await this.findForChange(scope, id);
     if (current.status === 'PAID') throw Errors.badRequest('Lançamento já foi pago.');
     const row = await this.db.transaction.update({ where: { id }, data: { status: 'CANCELED' } });
     if (row.invoiceId) await recalcInvoiceTotal(this.db, row.invoiceId);
+    await this.syncTransferLegs(row);
     return this.present(row);
   }
 
@@ -1275,6 +1312,11 @@ export class TransactionsService {
     await this.db.$executeRaw`UPDATE "transactions" SET "paidAmount" = "amount" WHERE "id" IN (${Prisma.join(paidIds)})`;
     const invoiceIds = [...new Set(rows.map((r) => r.invoiceId).filter((v): v is string => !!v))];
     for (const invId of invoiceIds) await recalcInvoiceTotal(this.db, invId);
+    const transfers = await this.db.transaction.findMany({
+      where: { id: { in: paidIds }, type: 'TRANSFER' },
+      select: { type: true, userId: true, transferGroupId: true },
+    });
+    for (const t of transfers) await this.syncTransferLegs(t);
     return { paid: rows.length };
   }
 
@@ -1284,10 +1326,7 @@ export class TransactionsService {
    * soma em `paidAmount` e mantém o status PARTIAL até quitar.
    */
   async markPaid(scope: { userId?: string }, id: string, body: MarkPaidBody) {
-    const current = await this.db.transaction.findFirst({
-      where: { id, ...(scope.userId ? { userId: scope.userId } : {}) },
-    });
-    if (!current) throw Errors.notFound('Lançamento');
+    const current = await this.findForChange(scope, id);
     if (current.status === 'PAID') throw Errors.badRequest('Lançamento já está quitado.');
 
     const total = nb(current.amount);
@@ -1309,14 +1348,12 @@ export class TransactionsService {
       },
     });
     if (row.invoiceId) await recalcInvoiceTotal(this.db, row.invoiceId);
+    await this.syncTransferLegs(row);
     return this.present(row);
   }
 
   async markUnpaid(scope: { userId?: string }, id: string) {
-    const current = await this.db.transaction.findFirst({
-      where: { id, ...(scope.userId ? { userId: scope.userId } : {}) },
-    });
-    if (!current) throw Errors.notFound('Lançamento');
+    const current = await this.findForChange(scope, id);
     const today = todaySP();
     // Recorrência FIXA volta sempre para PENDENTE (nunca AGENDADO).
     let fixed = false;
@@ -1337,6 +1374,7 @@ export class TransactionsService {
       },
     });
     if (row.invoiceId) await recalcInvoiceTotal(this.db, row.invoiceId);
+    await this.syncTransferLegs(row);
     return this.present(row);
   }
 
@@ -1345,10 +1383,7 @@ export class TransactionsService {
     id: string,
     scope: 'one' | 'group' = 'one',
   ) {
-    const current = await this.db.transaction.findFirst({
-      where: { id, ...(ownerScope.userId ? { userId: ownerScope.userId } : {}) },
-    });
-    if (!current) throw Errors.notFound('Lançamento');
+    const current = await this.findForChange(ownerScope, id);
     const ownerId = current.userId;
 
     if (scope === 'group' && current.installmentGroupId) {
@@ -1391,6 +1426,10 @@ export class TransactionsService {
         ? await this.db.invoice.findFirst({ where: { paidTransactionId: id } })
         : null;
 
+    if (current.type === 'TRANSFER' && current.transferGroupId) {
+      // apaga junto as 2 pernas (despesa/receita) geradas por esta transferência
+      await this.db.transaction.deleteMany({ where: legsOf(ownerId, current.transferGroupId) });
+    }
     await this.db.transaction.delete({ where: { id } });
     if (current.invoiceId) await recalcInvoiceTotal(this.db, current.invoiceId);
 

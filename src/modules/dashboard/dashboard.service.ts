@@ -1,5 +1,5 @@
 import type { PrismaClient, TransactionType, TransferFlow } from '@prisma/client';
-import { addDays, addMonths, endOfMonth, type IsoDate, startOfMonth, todaySP } from '@nodepay/shared';
+import { addDays, addMonths, endOfMonth, type IsoDate, type NetWorthGranularity, startOfMonth, todaySP } from '@nodepay/shared';
 import { nb } from '../../lib/money.js';
 import { dbDateToIso, isoToDbDate } from '../../lib/date.js';
 import { computeBalances } from '../accounts/balance.js';
@@ -308,12 +308,12 @@ export class DashboardService {
   }
 
   /**
-   * Patrimônio consolidado ao fim de cada um dos últimos N meses.
+   * Patrimônio consolidado ao fim de cada um dos últimos N períodos (semanas, meses ou anos).
    * Transferências entre contas se cancelam no total, então só somamos
-   * entradas/saídas liquidadas até o fim de cada mês + saldo de abertura.
+   * entradas/saídas liquidadas até o fim de cada período + saldo de abertura.
    */
-  async netWorth(userId: string, months: number) {
-    const thisMonth = todaySP().slice(0, 7) + '-01';
+  async netWorth(userId: string, opts: { granularity: NetWorthGranularity; count: number }) {
+    const ends = periodEnds(todaySP(), opts.granularity, opts.count);
     const [accounts, rows] = await Promise.all([
       this.db.account.findMany({ where: { userId }, select: { openingBalance: true } }),
       this.db.transaction.findMany({
@@ -341,17 +341,38 @@ export class DashboardService {
       };
     });
 
-    const points: { month: string; total: number }[] = [];
+    const points: { month: string; date: string; total: number }[] = [];
     let i = 0;
     let running = opening;
-    for (let k = months - 1; k >= 0; k--) {
-      const monthEnd = endOfMonth(addMonths(thisMonth as IsoDate, -k));
-      while (i < deltas.length && deltas[i]!.date <= monthEnd) {
+    for (const end of ends) {
+      while (i < deltas.length && deltas[i]!.date <= end) {
         running += deltas[i]!.v;
         i++;
       }
-      points.push({ month: monthEnd.slice(0, 7), total: running });
+      points.push({ month: end.slice(0, 7), date: end, total: running });
     }
-    return { points };
+    return { granularity: opts.granularity, points };
   }
+}
+
+export const DEFAULT_COUNT: Record<NetWorthGranularity, number> = { week: 12, month: 12, year: 5 };
+
+/**
+ * Último dia de cada período, do mais antigo ao atual. Semana termina no domingo, mês no último dia e ano
+ * em 31/12 — o período atual vai até o fim dele (a linha só soma o que já foi liquidado).
+ */
+export function periodEnds(today: IsoDate, granularity: NetWorthGranularity, count: number): IsoDate[] {
+  const out: IsoDate[] = [];
+  if (granularity === 'week') {
+    const dow = new Date(`${today}T12:00:00Z`).getUTCDay(); // 0 = domingo
+    const thisEnd = addDays(today, (7 - dow) % 7);
+    for (let k = count - 1; k >= 0; k--) out.push(addDays(thisEnd, -7 * k));
+  } else if (granularity === 'year') {
+    const year = Number(today.slice(0, 4));
+    for (let k = count - 1; k >= 0; k--) out.push(`${year - k}-12-31` as IsoDate);
+  } else {
+    const thisMonth = (today.slice(0, 7) + '-01') as IsoDate;
+    for (let k = count - 1; k >= 0; k--) out.push(endOfMonth(addMonths(thisMonth, -k)));
+  }
+  return out;
 }

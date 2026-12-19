@@ -58,16 +58,27 @@ export const financialHealthSchema = z.object({
   runwayMonths: z.number().nullable(),
 });
 
+export const NET_WORTH_GRANULARITIES = ['week', 'month', 'year'] as const;
+export type NetWorthGranularity = (typeof NET_WORTH_GRANULARITIES)[number];
+
 export const netWorthPointSchema = z.object({
-  month: z.string(), // YYYY-MM
-  total: z.number().int(), // saldo consolidado ao fim do mês
+  month: z.string(), // YYYY-MM do fim do período
+  /** último dia do período (YYYY-MM-DD): domingo na semana, fim do mês ou 31/12 no ano */
+  date: z.string(),
+  total: z.number().int(), // saldo consolidado ao fim do período
 });
 export const netWorthResponseSchema = z.object({
+  granularity: z.enum(NET_WORTH_GRANULARITIES),
   points: z.array(netWorthPointSchema),
 });
 export type NetWorthResponse = z.infer<typeof netWorthResponseSchema>;
 
 export const netWorthQuerySchema = z.object({
+  /** semana / mês / ano (padrão: mês) */
+  granularity: z.enum(NET_WORTH_GRANULARITIES).default('month'),
+  /** quantos períodos mostrar; sem valor: 12 semanas, 12 meses ou 5 anos */
+  count: z.coerce.number().int().min(2).max(104).optional(),
+  /** legado: quantidade de meses (vale só para granularity=month e sem `count`) */
   months: z.coerce.number().int().min(2).max(36).default(12),
   userId: z.string().optional(),
 });

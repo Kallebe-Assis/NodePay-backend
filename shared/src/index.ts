@@ -4,6 +4,7 @@ export * from './date.js';
 export * from './invoice.js';
 export * from './amortization.js';
 export * from './category-rollup.js';
+export * from './transfer-legs.js';
 
 export * from './schemas/common.js';
 export * from './schemas/auth.js';

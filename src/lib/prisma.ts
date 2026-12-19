@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { env, isDbConfigured } from '../config/env.js';
+import { hideTransferLegs } from './transfer-legs.js';
 
 /**
  * Acrescenta `connection_limit`/`pool_timeout` à URL quando ela não os traz.
@@ -20,14 +21,14 @@ export function withPoolDefaults(url: string, limit: number): string {
  * caso contrário fica `null` e as rotas de domínio respondem 503.
  */
 export const prisma: PrismaClient | null = isDbConfigured
-  ? new PrismaClient({
+  ? hideTransferLegs(new PrismaClient({
       datasourceUrl: withPoolDefaults(env.DATABASE_URL, env.DB_CONNECTION_LIMIT),
       // O padrão do Prisma é 5 s por transação interativa. Compras parceladas e séries fazem várias
       // consultas por parcela; com o banco a ~200 ms de distância (dev local → Supabase nos EUA) isso
       // estoura e dá "Transaction not found". Quem passar `{ timeout }` explícito continua valendo.
       transactionOptions: { maxWait: 20_000, timeout: 120_000 },
       log: env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-    })
+    }))
   : null;
 
 export function getPrisma(): PrismaClient {
