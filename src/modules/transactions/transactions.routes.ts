@@ -14,6 +14,13 @@ import {
   listTransactionsQuerySchema,
   exportTransactionsQuerySchema,
   markPaidBodySchema,
+  ofxCommitBodySchema,
+  ofxCommitResponseSchema,
+  ofxPreviewBodySchema,
+  ofxPreviewResponseSchema,
+  reviewBodySchema,
+  reviewCountResponseSchema,
+  reviewResponseSchema,
   transactionListTotalsSchema,
   transactionSchema,
   updateTransactionBodySchema,
@@ -21,6 +28,7 @@ import {
 import { TransactionsService } from './transactions.service.js';
 import { buildImportTemplate, commitImport, previewImport } from './import.service.js';
 import { buildCardImportTemplate, commitCardImport, previewCardImport } from './card-import.service.js';
+import { commitOfx, markReviewed, previewOfx, reviewCount } from './ofx.service.js';
 import { ownerFilter, targetOwnerId } from '../../lib/scope.js';
 
 const createResultSchema = z.object({
@@ -212,5 +220,31 @@ export async function transactionRoutes(fastify: FastifyInstance) {
       },
     },
     (req) => commitCardImport(app.db(), targetOwnerId(req), req.body.xlsx, { lines: req.body.lines }),
+  );
+
+  // ---- Importação de OFX (extrato da conta ou fatura do cartão) com conciliação ----
+  // arquivos OFX podem passar de 1 MB (limite padrão do Fastify)
+  const ofxLimit = { bodyLimit: 6 * 1024 * 1024 };
+  app.post(
+    '/import/ofx/preview',
+    { ...ofxLimit, schema: { tags: ['transactions'], body: ofxPreviewBodySchema, response: { 200: ofxPreviewResponseSchema } } },
+    (req) => previewOfx(app.db(), targetOwnerId(req), req.body),
+  );
+  app.post(
+    '/import/ofx/commit',
+    { ...ofxLimit, schema: { tags: ['transactions'], body: ofxCommitBodySchema, response: { 200: ofxCommitResponseSchema } } },
+    (req) => commitOfx(app.db(), targetOwnerId(req), req.body),
+  );
+
+  // ---- Fila "Para revisar" (lançamentos importados ainda não conferidos) ----
+  app.get(
+    '/review/count',
+    { schema: { tags: ['transactions'], response: { 200: reviewCountResponseSchema } } },
+    (req) => reviewCount(app.db(), targetOwnerId(req)),
+  );
+  app.post(
+    '/review',
+    { schema: { tags: ['transactions'], body: reviewBodySchema, response: { 200: reviewResponseSchema } } },
+    (req) => markReviewed(app.db(), targetOwnerId(req), req.body.items),
   );
 }

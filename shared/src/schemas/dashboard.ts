@@ -56,6 +56,11 @@ export const financialHealthSchema = z.object({
   commitmentRatio: z.number(),
   /** meses de reserva = saldo atual / gasto médio mensal; null se gasto = 0 */
   runwayMonths: z.number().nullable(),
+  /**
+   * "idade do dinheiro": em média, há quantos dias o dinheiro gasto entrou na
+   * conta (FIFO, últimas 10 saídas). null quando ainda não há histórico.
+   */
+  ageOfMoneyDays: z.number().int().nullable(),
 });
 
 export const NET_WORTH_GRANULARITIES = ['week', 'month', 'year'] as const;
@@ -109,3 +114,23 @@ export const dashboardSummarySchema = z.object({
   cashflow: z.array(cashflowPointSchema),
 });
 export type DashboardSummary = z.infer<typeof dashboardSummarySchema>;
+
+/* ---- Projeção mensal (simulador "e se…") ---- */
+export const forecastQuerySchema = z.object({
+  months: z.coerce.number().int().min(3).max(24).default(12),
+  userId: z.string().optional(),
+});
+export type ForecastQuery = z.infer<typeof forecastQuerySchema>;
+
+export const forecastPointSchema = z.object({
+  month: z.string(), // AAAA-MM
+  income: z.number().int(),
+  expense: z.number().int(),
+  balance: z.number().int(),
+});
+export const forecastResponseSchema = z.object({
+  /** saldo atual (contas que somam no dashboard) */
+  start: z.number().int(),
+  points: z.array(forecastPointSchema),
+});
+export type ForecastResponse = z.infer<typeof forecastResponseSchema>;

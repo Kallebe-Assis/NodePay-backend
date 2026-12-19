@@ -37,6 +37,7 @@ export async function startJobs(app: FastifyInstance): Promise<void> {
     'goals:check',
     'reminders:send',
     'notifications:push',
+    'monthly:review',
   ] as const;
   // pg-boss v10 exige a fila criada antes de agendar / consumir
   for (const name of QUEUES) await boss.createQueue(name);
@@ -51,6 +52,7 @@ export async function startJobs(app: FastifyInstance): Promise<void> {
   await boss.schedule('goals:check', '15 6 * * *');
   await boss.schedule('reminders:send', '0 8 * * *');
   await boss.schedule('notifications:push', '0 8 * * *');
+  await boss.schedule('monthly:review', '0 9 * * *');
 
   app.log.info('⏰ Jobs agendados (pg-boss)');
 }

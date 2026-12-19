@@ -185,6 +185,41 @@ export class NotificationsService {
       }
     }
 
+    // ---- convites para uma casa (modo família) e lançamentos para revisar ----
+    {
+      const [invites, toReview] = await Promise.all([
+        this.db.householdMember.findMany({
+          where: { userId, status: 'PENDING' },
+          select: { householdId: true, household: { select: { name: true } } },
+        }),
+        this.db.transaction.count({ where: { userId, needsReview: true, status: { not: 'CANCELED' } } }),
+      ]);
+      for (const inv of invites) {
+        items.push({
+          id: `household_invite:${inv.householdId}`,
+          kind: 'household_invite',
+          severity: 'info',
+          title: 'Convite para uma casa',
+          body: `Você foi convidado(a) para "${inv.household.name}"`,
+          date: null,
+          amount: null,
+          href: '/household',
+        });
+      }
+      if (toReview > 0) {
+        items.push({
+          id: `review_pending:count:${toReview}`,
+          kind: 'review_pending',
+          severity: 'info',
+          title: 'Lançamentos para revisar',
+          body: `${toReview} lançamento(s) importado(s) esperando conferência`,
+          date: null,
+          amount: null,
+          href: '/transactions',
+        });
+      }
+    }
+
     return { items, unread: items.length };
   }
 }

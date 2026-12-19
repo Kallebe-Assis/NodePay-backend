@@ -15,6 +15,7 @@ const QUEUE_TO_TASK: Record<string, TaskName> = {
   'goals:check': 'goals-check',
   'reminders:send': 'reminders-send',
   'notifications:push': 'notifications-push',
+  'monthly:review': 'monthly-review',
 };
 
 export async function registerHandlers(boss: PgBoss, app: FastifyInstance): Promise<void> {

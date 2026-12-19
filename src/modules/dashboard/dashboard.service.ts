@@ -3,6 +3,8 @@ import { addDays, addMonths, endOfMonth, type IsoDate, type NetWorthGranularity,
 import { nb } from '../../lib/money.js';
 import { dbDateToIso, isoToDbDate } from '../../lib/date.js';
 import { computeBalances } from '../accounts/balance.js';
+import { prepaidByInvoice } from '../invoices/invoice.helpers.js';
+import { ageOfMoney, monthlyForecast, type ForecastItem } from './insights.js';
 
 const OUT: TransactionType[] = ['EXPENSE', 'INVOICE_PAYMENT', 'LOAN_INSTALLMENT'];
 const IN: TransactionType[] = ['INCOME', 'LOAN_DISBURSEMENT'];
@@ -269,6 +271,7 @@ export class DashboardService {
       savingsRate: totalIncome > 0 ? (totalIncome - totalExpense) / totalIncome : 0,
       commitmentRatio,
       runwayMonths: avgMonthlyExpense > 0 ? totalCurrent / avgMonthlyExpense : null,
+      ageOfMoneyDays: await this.ageOfMoneyDays(userId),
     };
 
     return {
@@ -305,6 +308,85 @@ export class DashboardService {
       },
       cashflow,
     };
+  }
+
+  /**
+   * Idade do dinheiro com base no histórico liquidado do último ano (contas do
+   * dashboard). Saldo inicial das contas entra como dinheiro do dia da criação.
+   */
+  private async ageOfMoneyDays(userId: string): Promise<number | null> {
+    const since = isoToDbDate(addDays(todaySP(), -365));
+    const accounts = await this.db.account.findMany({
+      where: { userId, includeInDashboard: true },
+      select: { id: true, openingBalance: true, createdAt: true },
+    });
+    if (accounts.length === 0) return null;
+    const ids = accounts.map((a) => a.id);
+    const rows = await this.db.transaction.findMany({
+      where: {
+        userId,
+        status: { in: ['PAID', 'PARTIAL'] },
+        paidDate: { gte: since, lte: isoToDbDate(todaySP()) },
+        type: { in: [...IN, ...OUT] },
+        accountId: { in: ids },
+      },
+      orderBy: { paidDate: 'asc' },
+      select: { type: true, amount: true, paidAmount: true, status: true, paidDate: true },
+    });
+    // dinheiro que já estava nas contas um ano atrás conta como "antigo"
+    const opening = accounts.map((a) => ({
+      date: dbDateToIso(a.createdAt < since ? since : a.createdAt),
+      value: nb(a.openingBalance),
+    }));
+    const flows = rows.map((r) => {
+      const v = r.status === 'PARTIAL' ? nb(r.paidAmount) : nb(r.amount);
+      return { date: dbDateToIso(r.paidDate as Date), value: IN.includes(r.type) ? v : -v };
+    });
+    return ageOfMoney(opening, flows);
+  }
+
+  /**
+   * Projeção do saldo mês a mês para o simulador: saldo atual (contas do
+   * dashboard) + lançamentos em aberto/agendados + faturas de cartão a vencer.
+   * Recorrências fixas já estão materializadas ~12 meses à frente.
+   */
+  async forecast(userId: string, months: number) {
+    const today = todaySP();
+    const horizon = endOfMonth(addMonths((today.slice(0, 7) + '-01') as IsoDate, months - 1));
+    const [balances, accounts, open, invoices] = await Promise.all([
+      computeBalances(this.db, { userId }, { dashboardOnly: true }),
+      this.db.account.findMany({ where: { userId, includeInDashboard: true }, select: { id: true } }),
+      this.db.transaction.findMany({
+        where: {
+          userId,
+          status: { in: ['PENDING', 'SCHEDULED', 'PARTIAL'] },
+          type: { in: [...IN, ...OUT] },
+          dueDate: { lte: isoToDbDate(horizon) },
+          includeInTotals: true,
+        },
+        select: { type: true, amount: true, paidAmount: true, dueDate: true, accountId: true },
+      }),
+      this.db.invoice.findMany({
+        where: { userId, status: { not: 'PAID' }, dueDate: { lte: isoToDbDate(horizon) } },
+        select: { id: true, creditCardId: true, closingDate: true, paidTransactionId: true, dueDate: true, total: true },
+      }),
+    ]);
+    const dash = new Set(accounts.map((a) => a.id));
+    const start = [...balances.values()].reduce((s, b) => s + b.currentBalance, 0);
+    const items: ForecastItem[] = [];
+    for (const t of open) {
+      // lançamento sem conta (raro) entra; com conta fora do dashboard, não
+      if (t.accountId && !dash.has(t.accountId)) continue;
+      const left = nb(t.amount) - nb(t.paidAmount);
+      if (left <= 0) continue;
+      items.push({ date: dbDateToIso(t.dueDate), value: IN.includes(t.type) ? left : -left });
+    }
+    const prepaid = await prepaidByInvoice(this.db, invoices);
+    for (const i of invoices) {
+      const left = nb(i.total) - (prepaid.get(i.id) ?? 0);
+      if (left > 0) items.push({ date: dbDateToIso(i.dueDate), value: -left });
+    }
+    return { start, points: monthlyForecast(start, today.slice(0, 7), months, items) };
   }
 
   /**

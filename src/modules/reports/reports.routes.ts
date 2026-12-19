@@ -5,8 +5,15 @@ import {
   chartsResponseSchema,
   deliverReportBodySchema,
   deliverReportResponseSchema,
+  dreQuerySchema,
+  dreResponseSchema,
   generateReportQuerySchema,
+  retrospectiveSchema,
+  reviewQuerySchema,
 } from '@nodepay/shared';
+import { z } from 'zod';
+import { buildDreReport, buildRetrospective, periodLabel, retrospectiveText } from './insights.service.js';
+import { dreToCsv } from './dre.js';
 import { ReportsService } from './reports.service.js';
 import { ChartsService } from './charts.service.js';
 import { sendMessage } from '../telegram/telegram.service.js';
@@ -77,6 +84,43 @@ export async function reportRoutes(fastify: FastifyInstance) {
       const { text, label } = await new ReportsService(app.db()).generateText(ownerId, req.body);
       await sendMessage(app.db(), ownerId, text);
       return { delivered: true as const, filename: label };
+    },
+  );
+
+  // ---- DRE gerencial (competência ou caixa), opcionalmente por projeto ----
+  app.get(
+    '/dre',
+    { schema: { tags: ['reports'], querystring: dreQuerySchema, response: { 200: dreResponseSchema } } },
+    (req) => buildDreReport(app.db(), targetOwnerId(req, req.query.userId), req.query),
+  );
+  app.get('/dre/export', { schema: { tags: ['reports'], querystring: dreQuerySchema } }, async (req, reply) => {
+    const d = await buildDreReport(app.db(), targetOwnerId(req, req.query.userId), req.query);
+    reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="dre-${req.query.from}-a-${req.query.to}.csv"`)
+      .send(dreToCsv(d));
+  });
+
+  // ---- Retrospectiva do mês (AAAA-MM) ou do ano (AAAA) ----
+  app.get(
+    '/review',
+    { schema: { tags: ['reports'], querystring: reviewQuerySchema, response: { 200: retrospectiveSchema } } },
+    (req) => buildRetrospective(app.db(), targetOwnerId(req, req.query.userId), req.query.period),
+  );
+  app.post(
+    '/review/telegram',
+    {
+      schema: {
+        tags: ['reports'],
+        body: reviewQuerySchema,
+        response: { 200: z.object({ delivered: z.literal(true), label: z.string() }) },
+      },
+    },
+    async (req) => {
+      const ownerId = targetOwnerId(req, req.body.userId);
+      const r = await buildRetrospective(app.db(), ownerId, req.body.period);
+      await sendMessage(app.db(), ownerId, retrospectiveText(r));
+      return { delivered: true as const, label: periodLabel(r.period) };
     },
   );
 }

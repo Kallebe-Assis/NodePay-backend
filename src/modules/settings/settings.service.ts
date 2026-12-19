@@ -55,6 +55,7 @@ export class SettingsService {
       if (n.pendingUsers !== undefined) data.notifyPendingUsersChannel = n.pendingUsers;
       if (n.lowBalanceThreshold !== undefined)
         data.lowBalanceThreshold = numToBig(n.lowBalanceThreshold);
+      if (n.monthlyReview !== undefined) data.monthlyReviewTelegram = n.monthlyReview;
     }
 
     if (body.appearance?.themePref !== undefined) {
@@ -107,6 +108,7 @@ export class SettingsService {
         weeklySummaryHour: s.weeklySummaryHour,
         pendingUsers: s.notifyPendingUsersChannel,
         lowBalanceThreshold: nb(s.lowBalanceThreshold),
+        monthlyReview: s.monthlyReviewTelegram,
       },
       appearance: {
         themePref: (s.themePref ?? 'system') as 'system' | 'light' | 'dark',

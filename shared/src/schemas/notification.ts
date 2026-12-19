@@ -9,6 +9,8 @@ export const notificationKindSchema = z.enum([
   'pending_user', // (admin) usuário aguardando aprovação
   'goal_achieved', // objetivo conquistado no período
   'goal_missed', // objetivo não atingido no período encerrado
+  'household_invite', // convite para participar de uma casa (modo família)
+  'review_pending', // lançamentos importados esperando conferência
 ]);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
 

@@ -3,6 +3,8 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
   dashboardQuerySchema,
   dashboardSummarySchema,
+  forecastQuerySchema,
+  forecastResponseSchema,
   netWorthQuerySchema,
   netWorthResponseSchema,
 } from '@nodepay/shared';
@@ -42,5 +44,12 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
         granularity: req.query.granularity,
         count: req.query.count ?? (req.query.granularity === 'month' ? req.query.months : DEFAULT_COUNT[req.query.granularity]),
       }),
+  );
+
+  // projeção mês a mês (base do simulador "e se…")
+  app.get(
+    '/forecast',
+    { schema: { tags: ['dashboard'], querystring: forecastQuerySchema, response: { 200: forecastResponseSchema } } },
+    (req) => new DashboardService(app.db()).forecast(targetOwnerId(req, req.query.userId), req.query.months),
   );
 }

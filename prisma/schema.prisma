@@ -160,6 +160,10 @@ model User {
   budgets       Budget[]
   categoryRules CategoryRule[]
   places        Place[]
+  projects      Project[]
+  /// participação em "casas" (modo casal/família)
+  households    HouseholdMember[]
+  householdsOwned Household[]
 
   @@index([status])
   @@index([role])
@@ -204,6 +208,9 @@ model Account {
   /// entra nos totais e gráficos do dashboard
   includeInDashboard Boolean     @default(true)
   archived           Boolean     @default(false)
+  /// conta compartilhada com uma casa (modo casal/família); null = só do dono
+  householdId        String?
+  household          Household?  @relation(fields: [householdId], references: [id], onDelete: SetNull)
   createdAt          DateTime    @default(now())
   updatedAt          DateTime    @updatedAt
 
@@ -213,6 +220,7 @@ model Account {
   loanDisbursements   Loan[]        @relation("LoanDisbursementAccount")
 
   @@index([userId])
+  @@index([householdId])
   @@map("accounts")
 }
 
@@ -407,6 +415,15 @@ model Transaction {
   placeId String?
   place   Place?  @relation(fields: [placeId], references: [id], onDelete: SetNull)
 
+  /// projeto / centro de custo (opcional) — ver model Project
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  /// id da transação no arquivo de origem (FITID do OFX) — evita importar 2x
+  externalId  String?
+  /// veio de importação e ainda não foi conferido ("Para revisar")
+  needsReview Boolean @default(false)
+
   recurrenceId String?
   recurrence   Recurrence? @relation(fields: [recurrenceId], references: [id], onDelete: SetNull)
 
@@ -468,6 +485,9 @@ model Transaction {
   @@index([transferGroupId])
   @@index([loanId])
   @@index([placeId])
+  @@index([projectId])
+  @@index([userId, needsReview])
+  @@index([accountId, externalId])
   /// groupBy de RecurrencesService.list() agrupa por essa coluna
   @@index([recurrenceId])
   @@map("transactions")
@@ -476,6 +496,57 @@ model Transaction {
 // ---------------------------------------------------------------------------
 // Objetivos / metas financeiras
 // ---------------------------------------------------------------------------
+/// Projeto / centro de custo — agrupa lançamentos de qualquer categoria
+/// (ex.: "Casa", "Origem Digital", "Viagem 2027") para relatórios e DRE.
+model Project {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  color     String?
+  archived  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  transactions Transaction[]
+
+  @@index([userId])
+  @@map("projects")
+}
+
+/// "Casa" do modo casal/família: membros veem as contas marcadas como
+/// compartilhadas (Account.householdId) e os lançamentos delas.
+model Household {
+  id        String   @id @default(cuid())
+  name      String
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members  HouseholdMember[]
+  accounts Account[]
+
+  @@map("households")
+}
+
+model HouseholdMember {
+  id          String   @id @default(cuid())
+  householdId String
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// PENDING = convidado, ainda não aceitou; ACTIVE = participa
+  status      String   @default("PENDING")
+  invitedById String?
+  createdAt   DateTime @default(now())
+  acceptedAt  DateTime?
+
+  @@unique([householdId, userId])
+  @@index([userId])
+  @@map("household_members")
+}
+
 model Goal {
   id                 String         @id @default(cuid())
   userId             String
@@ -646,6 +717,12 @@ model UserSettings {
   weeklySummaryHour          Int     @default(8)
   /// última semana ISO (ex.: "2026-W36") em que o resumo foi enviado por telegram (dedupe)
   weeklySummaryLastSentWeek  String?
+
+  // ----- Retrospectiva mensal -----
+  /// envia a retrospectiva do mês anterior pelo Telegram no dia 1
+  monthlyReviewTelegram      Boolean @default(true)
+  /// último mês (YYYY-MM) cuja retrospectiva foi enviada (dedupe)
+  monthlyReviewLastSentMonth String?
 
   // ----- Aparência -----
   themePref String @default("system") // system | light | dark

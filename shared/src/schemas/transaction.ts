@@ -67,6 +67,8 @@ const optionalExtras = {
   tags: z.array(tagSchema).max(10).optional(),
   /** local de compra (opcional) — ver /places */
   placeId: z.string().optional(),
+  /** projeto / centro de custo (opcional) — ver /projects */
+  projectId: z.string().optional(),
   /** soma nos totais/dashboard? default true — desligar não afeta o saldo da conta. */
   includeInTotals: z.boolean().default(true),
 };
@@ -182,6 +184,8 @@ export const updateTransactionBodySchema = z.object({
   tags: z.array(tagSchema).max(10).optional(),
   /** string vazia = remover o local de compra */
   placeId: z.string().optional(),
+  /** string vazia = remover o projeto */
+  projectId: z.string().optional(),
   /** soma nos totais/dashboard? (não afeta o saldo da conta) */
   includeInTotals: z.boolean().optional(),
   /** só faz efeito num lançamento type=TRANSFER — ver transferBodySchema */
@@ -232,6 +236,10 @@ export const listTransactionsQuerySchema = paginationQuerySchema.extend({
   /** subcategoria específica (tem prioridade sobre categoryId) */
   subcategoryId: z.string().optional(),
   placeId: z.string().optional(),
+  /** projeto / centro de custo; "none" = só os sem projeto */
+  projectId: z.string().optional(),
+  /** só os que vieram de importação e ainda não foram conferidos */
+  needsReview: z.enum(['true', 'false']).optional(),
   tag: z.string().optional(),
   type: transactionTypeSchema.optional(),
   status: transactionStatusSchema.optional(),
@@ -305,6 +313,9 @@ export const transactionSchema = z.object({
   notes: z.string().nullable(),
   tags: z.array(z.string()),
   placeId: z.string().nullable(),
+  projectId: z.string().nullable(),
+  /** veio de importação (OFX) e ainda não foi conferido */
+  needsReview: z.boolean(),
   recurrenceId: z.string().nullable(),
   installmentGroupId: z.string().nullable(),
   installmentNumber: z.number().int().nullable(),

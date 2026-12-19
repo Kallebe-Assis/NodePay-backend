@@ -59,6 +59,7 @@ export class TransactionsService {
     await this.assertAccount(userId, body.accountId);
     await this.assertCategory(userId, body.categoryId);
     await this.assertPlace(userId, body.placeId);
+    await this.assertProject(userId, body.projectId);
 
     const type = body.direction === 'expense' ? 'EXPENSE' : 'INCOME';
     const today = todaySP();
@@ -70,6 +71,7 @@ export class TransactionsService {
       notes: body.notes || null,
       tags: body.tags ?? [],
       placeId: body.placeId || null,
+      projectId: body.projectId || null,
       includeInTotals: body.includeInTotals,
       payeeName: body.payeeName || null,
       paymentMethod: body.paymentMethod || null,
@@ -240,10 +242,12 @@ export class TransactionsService {
     if (!card) throw Errors.notFound('Cartão');
     await this.assertCategory(userId, body.categoryId);
     await this.assertPlace(userId, body.placeId);
+    await this.assertProject(userId, body.projectId);
     const extras = {
       notes: body.notes || null,
       tags: body.tags ?? [],
       placeId: body.placeId || null,
+      projectId: body.projectId || null,
       includeInTotals: body.includeInTotals,
     };
 
@@ -546,6 +550,8 @@ export class TransactionsService {
       ...(q.accountId ? { accountId: q.accountId } : {}),
       ...(q.creditCardId ? { creditCardId: q.creditCardId } : {}),
       ...(q.placeId ? { placeId: q.placeId } : {}),
+      ...(q.projectId ? { projectId: q.projectId === 'none' ? null : q.projectId } : {}),
+      ...(q.needsReview ? { needsReview: q.needsReview === 'true' } : {}),
       ...(q.tag ? { tags: { has: q.tag } } : {}),
       ...(andFilters.length ? { AND: andFilters } : {}),
       ...(q.type
@@ -872,6 +878,7 @@ export class TransactionsService {
               categoryId: rec.categoryId,
               recurrenceId: rec.id,
               placeId: last?.placeId ?? null,
+              projectId: last?.projectId ?? null,
               tags: last?.tags ?? [],
               notes: last?.notes ?? null,
               includeInTotals: last?.includeInTotals ?? true,
@@ -902,6 +909,9 @@ export class TransactionsService {
     // observações/etiquetas continuam por ocorrência.
     if (body.scope !== 'one' && current.recurrenceId) {
       await this.assertPlace(current.userId, body.placeId || undefined);
+      await this.assertProject(current.userId, body.projectId || undefined);
+      await this.assertCategory(current.userId, body.categoryId || undefined);
+      if (body.accountId) await this.assertAccount(current.userId, body.accountId);
       const rec = await this.db.recurrence.findUnique({ where: { id: current.recurrenceId } });
       const canAmount = rec?.mode === 'FIXED';
       await this.applySeriesStatus(current, body);
@@ -920,6 +930,7 @@ export class TransactionsService {
         categoryId: body.categoryId === '' ? null : body.categoryId,
         accountId: body.accountId,
         placeId: body.placeId === '' ? null : body.placeId,
+        projectId: body.projectId === '' ? null : body.projectId,
         ...(canAmount && body.amount != null ? { amount: numToBig(body.amount) } : {}),
       };
       await this.db.transaction.updateMany({
@@ -947,6 +958,9 @@ export class TransactionsService {
 
     if (body.categoryId) await this.assertCategory(current.userId, body.categoryId);
     if (body.placeId) await this.assertPlace(current.userId, body.placeId);
+    if (body.projectId) await this.assertProject(current.userId, body.projectId);
+    // a conta informada precisa ser do mesmo dono do lançamento (qualquer tipo)
+    if (body.accountId && current.type !== 'TRANSFER') await this.assertAccount(current.userId, body.accountId);
 
     // Transferência: "de"/"para" não podem ficar iguais depois da edição.
     if (current.type === 'TRANSFER') {
@@ -1000,6 +1014,9 @@ export class TransactionsService {
         notes: body.notes,
         tags: body.tags,
         placeId: body.placeId === '' ? null : body.placeId,
+        projectId: body.projectId === '' ? null : body.projectId,
+        // editar = conferir: sai da fila "Para revisar"
+        needsReview: false,
         includeInTotals: body.includeInTotals,
         transferFlow: body.transferFlow,
         payeeName: body.payeeName === '' ? null : body.payeeName,
@@ -1052,6 +1069,7 @@ export class TransactionsService {
       amount: body.amount != null ? numToBig(body.amount) : undefined,
       categoryId: body.categoryId === '' ? null : body.categoryId,
       placeId: body.placeId === '' ? null : body.placeId,
+      projectId: body.projectId === '' ? null : body.projectId,
       notes: body.notes,
       tags: body.tags,
     };
@@ -1228,6 +1246,7 @@ export class TransactionsService {
       categoryId: body.categoryId === '' ? null : body.categoryId,
       accountId: body.accountId,
       placeId: body.placeId === '' ? null : body.placeId,
+      projectId: body.projectId === '' ? null : body.projectId,
       ...(body.amount != null ? { amount: numToBig(body.amount) } : {}),
     };
 
@@ -1457,6 +1476,11 @@ export class TransactionsService {
     const ok = await this.db.category.findFirst({ where: { id: categoryId, userId }, select: { id: true } });
     if (!ok) throw Errors.badRequest('Categoria inválida');
   }
+  private async assertProject(userId: string, projectId?: string | null) {
+    if (!projectId) return;
+    const ok = await this.db.project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
+    if (!ok) throw Errors.badRequest('Projeto inválido');
+  }
   private async assertPlace(userId: string, placeId?: string | null) {
     if (!placeId) return;
     const ok = await this.db.place.findFirst({ where: { id: placeId, userId }, select: { id: true } });
@@ -1474,6 +1498,8 @@ export class TransactionsService {
       notes: r.notes ?? null,
       tags: r.tags ?? [],
       placeId: r.placeId ?? null,
+      projectId: r.projectId ?? null,
+      needsReview: r.needsReview ?? false,
       competenceDate: dbDateToIso(r.competenceDate),
       dueDate: dbDateToIso(r.dueDate),
       paidDate: r.paidDate ? dbDateToIso(r.paidDate) : null,

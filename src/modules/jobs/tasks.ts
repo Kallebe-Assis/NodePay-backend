@@ -17,6 +17,7 @@ import { materializeFixedRecurrences } from '../recurrences/materialize.js';
 import { closeDueInvoices } from '../invoices/close.js';
 import { computeBalances } from '../accounts/balance.js';
 import { computeWeeklySummary } from '../notifications/weekly-summary.js';
+import { buildRetrospective, retrospectiveText } from '../reports/insights.service.js';
 
 const isTelegramChannel = (ch: string | null | undefined) => ch === 'telegram' || ch === 'both';
 
@@ -34,7 +35,8 @@ export type TaskName =
   | 'goals-check'
   | 'backup-run'
   | 'telegram-digest'
-  | 'notifications-push';
+  | 'notifications-push'
+  | 'monthly-review';
 
 export const TASK_NAMES: TaskName[] = [
   'recurrences-materialize',
@@ -44,6 +46,7 @@ export const TASK_NAMES: TaskName[] = [
   'backup-run',
   'telegram-digest',
   'notifications-push',
+  'monthly-review',
 ];
 
 type TaskFn = (db: PrismaClient, log: FastifyBaseLogger) => Promise<Record<string, number>>;
@@ -52,6 +55,43 @@ const tasks: Record<TaskName, TaskFn> = {
   'recurrences-materialize': (db) => materializeFixedRecurrences(db),
 
   'invoices-close': (db) => closeDueInvoices(db),
+
+  // Retrospectiva do mês anterior pelo Telegram. Roda todo dia, mas só envia
+  // na 1ª semana do mês e uma vez por mês (dedupe em monthlyReviewLastSentMonth).
+  'monthly-review': async (db, log) => {
+    const today = todaySP();
+    if (Number(today.slice(8, 10)) > 7) return { candidates: 0, sent: 0 };
+    let [y, m] = today.slice(0, 7).split('-').map(Number) as [number, number];
+    m--;
+    if (m === 0) {
+      m = 12;
+      y--;
+    }
+    const period = `${y}-${String(m).padStart(2, '0')}`;
+    const targets = await db.userSettings.findMany({
+      where: {
+        telegramEnabled: true,
+        monthlyReviewTelegram: true,
+        OR: [{ monthlyReviewLastSentMonth: null }, { monthlyReviewLastSentMonth: { not: period } }],
+      },
+      select: { userId: true },
+    });
+    let sent = 0;
+    for (const t of targets) {
+      try {
+        const r = await buildRetrospective(db, t.userId, period);
+        if (r.transactionCount > 0) {
+          await sendMessage(db, t.userId, retrospectiveText(r));
+          sent++;
+        }
+      } catch (err) {
+        log.warn({ err, userId: t.userId }, 'falha ao enviar retrospectiva no Telegram');
+        continue;
+      }
+      await db.userSettings.update({ where: { userId: t.userId }, data: { monthlyReviewLastSentMonth: period } });
+    }
+    return { candidates: targets.length, sent };
+  },
 
   'backup-run': async (db, log) => {
     const targets = await db.userSettings.findMany({

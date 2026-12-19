@@ -68,6 +68,7 @@ export async function cronRoutes(fastify: FastifyInstance) {
         'goals-check',
         'backup-run',
         'notifications-push',
+        'monthly-review',
       ];
       for (const t of daily) {
         await runTask(t, app.db(), app.log).catch((err) =>

@@ -52,6 +52,8 @@ export const notificationSettingsInputSchema = z.object({
   /** só admin — mesmo canal off|system|telegram|both dos demais tipos */
   pendingUsers: notificationChannelSchema,
   lowBalanceThreshold: z.number().int().nonnegative(), // centavos
+  /** retrospectiva do mês anterior pelo Telegram, no início de cada mês */
+  monthlyReview: z.boolean(),
 });
 export type NotificationSettingsInput = z.infer<typeof notificationSettingsInputSchema>;
 
@@ -100,6 +102,7 @@ export const settingsSchema = z.object({
     weeklySummaryHour: z.number().int(),
     pendingUsers: notificationChannelSchema,
     lowBalanceThreshold: z.number().int(),
+    monthlyReview: z.boolean(),
   }),
   appearance: z.object({
     themePref: z.enum(['system', 'light', 'dark']),

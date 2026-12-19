@@ -36,6 +36,8 @@ import { cronRoutes } from './modules/jobs/cron.routes.js';
 import { budgetRoutes } from './modules/budgets/budgets.routes.js';
 import { categoryRuleRoutes } from './modules/category-rules/category-rules.routes.js';
 import { placeRoutes } from './modules/places/places.routes.js';
+import { projectRoutes } from './modules/projects/projects.routes.js';
+import { householdRoutes } from './modules/household/household.routes.js';
 import { recurrenceRoutes } from './modules/recurrences/recurrences.routes.js';
 import { searchRoutes } from './modules/search/search.routes.js';
 import { changelogRoutes } from './modules/changelog/changelog.routes.js';
@@ -96,6 +98,8 @@ export async function buildApp(): Promise<AppInstance> {
       await api.register(budgetRoutes, { prefix: '/budgets' });
       await api.register(categoryRuleRoutes, { prefix: '/category-rules' });
       await api.register(placeRoutes, { prefix: '/places' });
+      await api.register(projectRoutes, { prefix: '/projects' });
+      await api.register(householdRoutes, { prefix: '/household' });
       await api.register(recurrenceRoutes, { prefix: '/recurrences' });
       await api.register(calendarRoutes, { prefix: '/calendar' });
       await api.register(searchRoutes, { prefix: '/search' });
